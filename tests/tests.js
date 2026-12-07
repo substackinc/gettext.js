@@ -394,26 +394,37 @@
                 }
             });
 
-            it('should fall back to the Function constructor when no parser is available', function () {
+            it('should not need the Function constructor when no parser is available', function () {
                 var RealFunction = window.Function,
-                    used = false,
-                    trap = function () { used = true; throw new Error('nope'); };
+                    trap = function () { throw new Error('the Function constructor was used'); };
 
                 trap.prototype = RealFunction.prototype;
                 window.Function = trap;
 
                 try {
                     var i18n = apples(new window.i18n({ locale: 'fr' }), 'fr', 'nplurals=2; plural=n>1;');
-                    try {
-                        i18n.ngettext('%1 apple', '%1 apples', 2, 2);
-                    } catch (e) {
-                        // the trap above, not a gettext.js error
-                    }
+                    expect(i18n.ngettext('%1 apple', '%1 apples', 1, 1)).to.be('1 pomme');
+                    expect(i18n.ngettext('%1 apple', '%1 apples', 2, 2)).to.be('2 pommes');
                 } finally {
                     window.Function = RealFunction;
                 }
+            });
 
-                expect(used).to.be(true);
+            it('should refuse an assignment in a plural form when no parser is available', function () {
+                var previous = window.__,
+                    i18n = apples(new window.i18n({ locale: 'foo' }), 'foo', 'nplurals=2; plural=(__=0);'),
+                    message = null;
+
+                window.__ = 'untouched';
+                try {
+                    i18n.ngettext('%1 apple', '%1 apples', 42, 42);
+                } catch (e) {
+                    message = e.message;
+                }
+
+                expect(window.__).to.be('untouched');
+                window.__ = previous;
+                expect(message).to.be('The plural form "nplurals=2; plural=(__=0);" is not valid');
             });
 
             it('should reject invalid plural forms on the parser path too', function () {
