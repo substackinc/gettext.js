@@ -333,6 +333,63 @@
                     expect(i18n.ngettext('There is %1 apple', 'There are %1 apples', 2, 2)).to.be('Il y a 2 pommes');
                 });
             });
+
+            describe('catalog names', function () {
+                var attempt = function (fn) {
+                    try { fn(); } catch (e) {}
+                };
+
+                afterEach(function () {
+                    delete Object.prototype.polluted;
+                    delete Object.polluted;
+                });
+
+                it('should not let setMessages write a domain named __proto__ onto Object.prototype', function () {
+                    attempt(function () {
+                        window.i18n().setMessages('__proto__', 'polluted', { "apple": "pomme" });
+                    });
+
+                    expect(Object.prototype.hasOwnProperty('polluted')).to.be(false);
+                    expect({}.polluted).to.be(undefined);
+                });
+
+                it('should not let loadJSON write a domain named __proto__ onto Object.prototype', function () {
+                    attempt(function () {
+                        window.i18n().loadJSON({
+                            "": { "language": "polluted", "plural-forms": "nplurals=2; plural=n>1;" },
+                            "apple": "pomme"
+                        }, '__proto__');
+                    });
+
+                    expect(Object.prototype.hasOwnProperty('polluted')).to.be(false);
+                    expect({}.polluted).to.be(undefined);
+                });
+
+                it('should not let setMessages write a domain named constructor onto Object', function () {
+                    attempt(function () {
+                        window.i18n().setMessages('constructor', 'polluted', { "apple": "pomme" });
+                    });
+
+                    expect(Object.hasOwnProperty('polluted')).to.be(false);
+                });
+
+                it('should refuse reserved domain and locale names', function () {
+                    var i18n = window.i18n();
+
+                    ['__proto__', 'constructor', 'prototype'].forEach(function (name) {
+                        expect(function () { i18n.setMessages(name, 'polluted', { "apple": "pomme" }); }).to.throwError(/Invalid arguments/);
+                        expect(function () { i18n.setMessages('messages', name, { "apple": "pomme" }); }).to.throwError(/Invalid arguments/);
+                    });
+                });
+
+                it('should not resolve inherited properties as domains or locales', function () {
+                    var i18n = window.i18n({ locale: 'fr', messages: { "apple": "pomme" } });
+
+                    expect(i18n.dcnpgettext('constructor', undefined, 'apple')).to.be('apple');
+                    expect(i18n.dcnpgettext('toString', undefined, 'apple')).to.be('apple');
+                    expect(i18n.setLocale('toString').gettext('apple')).to.be('apple');
+                });
+            });
         });
 
         // The real jsep is ES6 and cannot be loaded in the browser this suite runs in, so the

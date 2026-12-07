@@ -21,21 +21,28 @@ var i18n = function (options) {
    },
    isArray: function (obj) {
      return toString.call(obj) === '[object Array]';
+   },
+   // Domains and locales are used as property names, these would reach Object.prototype or Object
+   isReservedKey: function (key) {
+     return key === '__proto__' || key === 'constructor' || key === 'prototype';
    }
  };
 
  var
-   _plural_funcs = {},
+   _plural_funcs = Object.create(null),
    _locale = options.locale || defaults.locale,
    _domain = options.domain || defaults.domain,
-   _dictionary = {},
-   _plural_forms = {},
+   _dictionary = Object.create(null),
+   _plural_forms = Object.create(null),
    _ctxt_delimiter = options.ctxt_delimiter || defaults.ctxt_delimiter,
    _gettext_strfmt = options.gettext_strfmt,
    _jsep = options.jsep;
 
+   if ((options.messages || options.plural_forms) && (_.isReservedKey(_domain) || _.isReservedKey(_locale)))
+     throw new Error('Invalid arguments');
+
    if (options.messages) {
-     _dictionary[_domain] = {};
+     _dictionary[_domain] = Object.create(null);
      _dictionary[_domain][_locale] = options.messages;
    }
 
@@ -119,12 +126,6 @@ var i18n = function (options) {
      return resolveJsep(_jsep) || resolveJsep(global_scope && global_scope.jsep);
    };
 
-   // A plural form is a C expression, and gettext parses it with the grammar in
-   // gettext-runtime/intl/plural.y, which accepts these operators and no others:
-   // the ?: ternary, || && !, == !=, < > <= >=, + -, * / %, plus n, integers and parentheses.
-   // That grammar notes "there is no unary minus and no bitwise operators", so anything jsep
-   // may additionally recognise (=== ?? ** ~ and the bitwise and shift operators) is refused.
-   // && and || live in evalPluralNode instead, as they have to keep short circuiting
    var plural_binary_ops = {
      '==': function (l, r) { return l == r; },
      '!=': function (l, r) { return l != r; },
@@ -279,15 +280,23 @@ var i18n = function (options) {
      if ('string' !== typeof domain || 'string' !== typeof locale || !_.isObject(messages))
        throw new Error('Invalid arguments');
 
+     if (_.isReservedKey(domain) || _.isReservedKey(locale))
+       throw new Error('Invalid arguments');
+
      locale = normalizeLocale(locale);
+
+     if (_.isReservedKey(locale))
+       throw new Error('Invalid arguments');
 
      if (plural_forms)
        _plural_forms[locale] = plural_forms;
 
-     if (!_dictionary[domain])
-       _dictionary[domain] = {};
+     var catalogs = _dictionary[domain];
 
-     _dictionary[domain][locale] = messages;
+     if (!catalogs)
+       catalogs = _dictionary[domain] = Object.create(null);
+
+     catalogs[locale] = messages;
 
      return this;
    },
