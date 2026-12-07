@@ -71,9 +71,17 @@ define(function () { 'use strict';
        return str;
       };
 
+      // Real BCP 47 tags fit comfortably within this. Longer locales are only matched as a
+      // whole: expanding them would keep every prefix alive at once, quadratic in their length
+      var max_expanded_locale_length = 100;
+
       var expand_locale = function(locale) {
-          var locales = [locale],
-              i = locale.lastIndexOf('-');
+          var locales = [locale];
+
+          if (locale.length > max_expanded_locale_length)
+              return locales;
+
+          var i = locale.lastIndexOf('-');
           while (i > 0) {
               locale = locale.slice(0, i);
               locales.push(locale);
@@ -119,12 +127,6 @@ define(function () { 'use strict';
         return resolveJsep(_jsep) || resolveJsep(global_scope && global_scope.jsep);
       };
 
-      // A plural form is a C expression, and gettext parses it with the grammar in
-      // gettext-runtime/intl/plural.y, which accepts these operators and no others:
-      // the ?: ternary, || && !, == !=, < > <= >=, + -, * / %, plus n, integers and parentheses.
-      // That grammar notes "there is no unary minus and no bitwise operators", so anything jsep
-      // may additionally recognise (=== ?? ** ~ and the bitwise and shift operators) is refused.
-      // && and || live in evalPluralNode instead, as they have to keep short circuiting
       var plural_binary_ops = {
         '==': function (l, r) { return l == r; },
         '!=': function (l, r) { return l != r; },
