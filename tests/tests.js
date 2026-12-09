@@ -91,6 +91,16 @@
                     expect(i18n.strfmt('foo %%1 bar')).to.be('foo %1 bar');
                     expect(i18n.strfmt('foo %%%1 bar', 10)).to.be('foo %10 bar');
                 });
+                it('should not replace %0 with the format string', function () {
+                    expect(i18n.strfmt('foo %0 bar %1', 'baz')).to.be('foo %0 bar baz');
+                    expect(i18n.gettext('%0%0%0')).to.be('%0%0%0');
+                });
+                it('should refuse results longer than strfmt_max_length', function () {
+                    var limited = window.i18n({ strfmt_max_length: 10 });
+                    expect(limited.strfmt('%1 %2', 'abcd', 'efgh')).to.be('abcd efgh');
+                    expect(function () { limited.strfmt('%1 %2', 'abcde', 'efghi'); }).to.throwError(/exceeds/);
+                    expect(function () { limited.gettext('%1%1%1', 'abcd'); }).to.throwError(/exceeds/);
+                });
             });
 
             describe('expand_locale', function() {

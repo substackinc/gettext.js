@@ -11,7 +11,8 @@ var i18n = (function () {
       domain: 'messages',
       locale: (typeof document !== 'undefined' ? document.documentElement.getAttribute('lang') : false) || 'en',
       plural_func: function (n) { return { nplurals: 2, plural: (n!=1) ? 1 : 0 }; },
-      ctxt_delimiter: String.fromCharCode(4) // \u0004
+      ctxt_delimiter: String.fromCharCode(4), // \u0004
+      strfmt_max_length: 1000000
     };
 
     // handy mixins taken from underscode.js
@@ -33,6 +34,7 @@ var i18n = (function () {
       _plural_forms = {},
       _ctxt_delimiter = options.ctxt_delimiter || defaults.ctxt_delimiter,
       _gettext_strfmt = options.gettext_strfmt,
+      _strfmt_max_length = options.strfmt_max_length || defaults.strfmt_max_length,
       _jsep = options.jsep;
 
       if (options.messages) {
@@ -48,15 +50,32 @@ var i18n = (function () {
       // eg: strfmt("%1 dogs are in %2", 7, "the kitchen"); => "7 dogs are in the kitchen"
       // eg: strfmt("I like %1, bananas and %1", "apples"); => "I like apples, bananas and apples"
       // NB: removes msg context if there is one present
+      // NB: throws when the result would be longer than strfmt_max_length, since repeating a placeholder lets a short
+      // format expand into a string large enough to exhaust memory
       var strfmt = function (fmt) {
-         var args = arguments;
+         var args = arguments,
+           length = fmt.length;
+
+         var checkLength = function () {
+           if (length > _strfmt_max_length)
+             throw new Error('Formatted string exceeds the maximum length of ' + _strfmt_max_length + ' characters');
+         };
+
+         checkLength();
 
          return fmt
           // put space after double % to prevent placeholder replacement of such matches
           .replace(/%%/g, '%% ')
-          // replace placeholders
+          // replace placeholders. They start at %1, as args[0] is the format itself and must never be inserted into it
           .replace(/%(\d+)/g, function (str, p1) {
-            return args[p1];
+            if ('0' === p1)
+              return str;
+
+            var value = String(args[p1]);
+            length += value.length - str.length;
+            checkLength();
+
+            return value;
           })
           // replace double % and space with single %
           .replace(/%% /g, '%')
@@ -120,12 +139,6 @@ var i18n = (function () {
         return resolveJsep(_jsep) || resolveJsep(global_scope && global_scope.jsep);
       };
 
-      // A plural form is a C expression, and gettext parses it with the grammar in
-      // gettext-runtime/intl/plural.y, which accepts these operators and no others:
-      // the ?: ternary, || && !, == !=, < > <= >=, + -, * / %, plus n, integers and parentheses.
-      // That grammar notes "there is no unary minus and no bitwise operators", so anything jsep
-      // may additionally recognise (=== ?? ** ~ and the bitwise and shift operators) is refused.
-      // && and || live in evalPluralNode instead, as they have to keep short circuiting
       var plural_binary_ops = {
         '==': function (l, r) { return l == r; },
         '!=': function (l, r) { return l != r; },

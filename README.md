@@ -157,6 +157,8 @@ All four functions above can take extra arguments for variablization.
 
 It uses the public method `i18n.strfmt("string", var1, var2, ...)` which you may re-use elsewhere in your project.
 
+Placeholders are numbered from `%1`; `%0` is left untouched. `strfmt()` throws when the formatted string would be longer than 1,000,000 characters, which you can change with the `strfmt_max_length` option: `i18n({ strfmt_max_length: 50000 })`.
+
 
 #### Literal percent sign (%)
 
@@ -180,8 +182,9 @@ var i18n = window.i18n({
 
     // fmt = 'There are %1 apples'
     // args = ['There are %1 apples', 10]
+    // start at %1: args[0] is fmt itself, and inserting it for every %0 makes the output grow quadratically
     return fmt.replace(/%(\d+)/g, function (match, number) {
-      return typeof args[number] !== 'undefined' ? args[number] : match;
+      return number !== '0' && typeof args[number] !== 'undefined' ? args[number] : match;
     });
   },
 });
