@@ -19,21 +19,26 @@ var i18n = function (options) {
    },
    isArray: function (obj) {
      return toString.call(obj) === '[object Array]';
+   },
+   has: function (obj, key) {
+     return !!obj && Object.prototype.hasOwnProperty.call(obj, key);
    }
  };
 
+ // Locale and domain names are used as keys, so these maps must not inherit
+ // Object.prototype members such as toString or hasOwnProperty
  var
-   _plural_funcs = {},
+   _plural_funcs = Object.create(null),
    _locale = options.locale || defaults.locale,
    _domain = options.domain || defaults.domain,
-   _dictionary = {},
-   _plural_forms = {},
+   _dictionary = Object.create(null),
+   _plural_forms = Object.create(null),
    _ctxt_delimiter = options.ctxt_delimiter || defaults.ctxt_delimiter,
    _gettext_strfmt = options.gettext_strfmt,
    _jsep = options.jsep;
 
    if (options.messages) {
-     _dictionary[_domain] = {};
+     _dictionary[_domain] = Object.create(null);
      _dictionary[_domain][_locale] = options.messages;
    }
 
@@ -117,12 +122,6 @@ var i18n = function (options) {
      return resolveJsep(_jsep) || resolveJsep(global_scope && global_scope.jsep);
    };
 
-   // A plural form is a C expression, and gettext parses it with the grammar in
-   // gettext-runtime/intl/plural.y, which accepts these operators and no others:
-   // the ?: ternary, || && !, == !=, < > <= >=, + -, * / %, plus n, integers and parentheses.
-   // That grammar notes "there is no unary minus and no bitwise operators", so anything jsep
-   // may additionally recognise (=== ?? ** ~ and the bitwise and shift operators) is refused.
-   // && and || live in evalPluralNode instead, as they have to keep short circuiting
    var plural_binary_ops = {
      '==': function (l, r) { return l == r; },
      '!=': function (l, r) { return l != r; },
@@ -283,7 +282,7 @@ var i18n = function (options) {
        _plural_forms[locale] = plural_forms;
 
      if (!_dictionary[domain])
-       _dictionary[domain] = {};
+       _dictionary[domain] = Object.create(null);
 
      _dictionary[domain][locale] = messages;
 
@@ -340,7 +339,7 @@ var i18n = function (options) {
 
      for (var i in locales) {
         locale = locales[i];
-        exist = _dictionary[domain] && _dictionary[domain][locale] && _dictionary[domain][locale][key];
+        exist = _dictionary[domain] && _.has(_dictionary[domain][locale], key) && _dictionary[domain][locale][key];
 
         // because it's not possible to define both a singular and a plural form of the same msgid,
         // we need to check that the stored form is the same as the expected one.
