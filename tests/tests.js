@@ -305,6 +305,26 @@
                     );
                     expect(string).to.be('defibrillator (3 charges)');
                 });
+                it('should not mistake inherited object properties for locale or domain data', function () {
+                    var names = ['toString', 'toLocaleString', 'hasOwnProperty', 'isPrototypeOf', 'propertyIsEnumerable', 'valueOf', 'constructor'];
+
+                    for (var i = 0; i < names.length; i++) {
+                        i18n = new window.i18n();
+                        i18n.setMessages('messages', names[i], {
+                            "%1 apple": ["%1 pomme", "%1 pommes"]
+                        }, 'nplurals=2; plural=n>1;');
+                        i18n.setLocale(names[i]);
+                        expect(i18n.ngettext('%1 apple', '%1 apples', 1, 1)).to.be('1 pomme');
+                        expect(i18n.ngettext('%1 apple', '%1 apples', 2, 2)).to.be('2 pommes');
+
+                        i18n = new window.i18n({ locale: 'fr' });
+                        i18n.setLocale(names[i]);
+                        expect(i18n.ngettext('%1 apple', '%1 apples', 2, 2)).to.be('2 apples');
+                        i18n.textdomain(names[i]);
+                        expect(i18n.ngettext('%1 apple', '%1 apples', 2, 2)).to.be('2 apples');
+                        expect(i18n.gettext('apple')).to.be('apple');
+                    }
+                });
             });
 
             describe('loadJSON', function () {
