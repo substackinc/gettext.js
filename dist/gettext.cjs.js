@@ -90,9 +90,8 @@ var i18n = function (options) {
       return locale;
    };
 
-   // jsep (https://github.com/soney/jsep) is a JavaScript expression parser that we optionally use to evaluate plural
-   // forms when it is available. When it isn't we use `new Function()`, which is less safe as it allows arbitrary
-   // JavaScript to be injected into plural forms.
+   // jsep (https://github.com/soney/jsep) is a JavaScript expression parser that we optionally use to parse plural
+   // forms when it is available. When it isn't, the built-in parsePluralExpression is used instead.
    var resolveJsep = function (candidate) {
      if (!candidate)
        return false;
@@ -119,12 +118,6 @@ var i18n = function (options) {
      return resolveJsep(_jsep) || resolveJsep(global_scope && global_scope.jsep);
    };
 
-   // A plural form is a C expression, and gettext parses it with the grammar in
-   // gettext-runtime/intl/plural.y, which accepts these operators and no others:
-   // the ?: ternary, || && !, == !=, < > <= >=, + -, * / %, plus n, integers and parentheses.
-   // That grammar notes "there is no unary minus and no bitwise operators", so anything jsep
-   // may additionally recognise (=== ?? ** ~ and the bitwise and shift operators) is refused.
-   // && and || live in evalPluralNode instead, as they have to keep short circuiting
    var plural_binary_ops = {
      '==': function (l, r) { return l == r; },
      '!=': function (l, r) { return l != r; },
@@ -184,8 +177,114 @@ var i18n = function (options) {
      throw new Error(strfmt('Unsupported expression "%1" in plural form', node.type));
    };
 
-   // Pulls the plural count and the plural expression out of an already validated plural form
-   var pf_parts_re = /^\s*nplurals\s*=\s*([0-9]+)\s*;\s*plural\s*=\s*([\s\S]*?)\s*;*\s*$/;
+   // Pulls the plural count out of an already validated plural form; the expression is what
+   // follows, minus trailing semicolons and whitespace. Trimming is done by hand because a
+   // regex with a lazy group before optional trailing runs backtracks badly on long whitespace
+   var pf_prefix_re = /^\s*nplurals\s*=\s*([0-9]+)\s*;\s*plural\s*=/;
+
+   var splitPluralForm = function (plural_form) {
+     var prefix = plural_form.match(pf_prefix_re);
+
+     if (!prefix)
+       throw new Error('Malformed plural form');
+
+     var end = plural_form.length;
+
+     while (end > prefix[0].length && /[\s;]/.test(plural_form.charAt(end - 1)))
+       end--;
+
+     return { nplurals: parseInt(prefix[1], 10), expression: plural_form.slice(prefix[0].length, end) };
+   };
+
+   var plural_token_re = /\s*(\|\||&&|==|!=|<=|>=|[<>+\-*\/%!?:()n]|[0-9]+)/;
+
+   var plural_binary_precedence = [
+     ['||'],
+     ['&&'],
+     ['==', '!='],
+     ['<', '>', '<=', '>='],
+     ['+', '-'],
+     ['*', '/', '%']
+   ];
+
+   // Parses the C expression grammar of GNU gettext plural forms into the same AST shape jsep
+   // produces, so that evalPluralNode can walk it. Only n, integers, parentheses and the
+   // operators above are understood; anything else throws.
+   var parsePluralExpression = function (expression) {
+     var tokens = [], pos = 0, token_re = new RegExp(plural_token_re.source, 'g'), offset = 0, match;
+
+     while (offset < expression.length) {
+       token_re.lastIndex = offset;
+       match = token_re.exec(expression);
+       if (!match || match.index !== offset)
+         throw new Error('Unexpected character in plural form expression');
+       tokens.push(match[1]);
+       offset = token_re.lastIndex;
+     }
+
+     var peek = function () { return tokens[pos]; };
+
+     var expect = function (token) {
+       if (tokens[pos] !== token)
+         throw new Error('Unexpected token in plural form expression');
+       pos++;
+     };
+
+     var parsePrimary = function () {
+       var token = tokens[pos++];
+
+       if ('n' === token)
+         return { type: 'Identifier', name: 'n' };
+
+       if (/^[0-9]+$/.test(token || ''))
+         return { type: 'Literal', value: parseInt(token, 10) };
+
+       if ('!' === token)
+         return { type: 'UnaryExpression', operator: '!', argument: parsePrimary() };
+
+       if ('(' === token) {
+         var inner = parseConditional();
+         expect(')');
+         return inner;
+       }
+
+       throw new Error('Unexpected token in plural form expression');
+     };
+
+     var parseBinary = function (level) {
+       if (level >= plural_binary_precedence.length)
+         return parsePrimary();
+
+       var left = parseBinary(level + 1);
+
+       while (plural_binary_precedence[level].indexOf(peek()) !== -1) {
+         var operator = tokens[pos++];
+         left = { type: 'BinaryExpression', operator: operator, left: left, right: parseBinary(level + 1) };
+       }
+
+       return left;
+     };
+
+     var parseConditional = function () {
+       var test = parseBinary(0);
+
+       if ('?' !== peek())
+         return test;
+
+       pos++;
+       var consequent = parseConditional();
+       expect(':');
+
+       return { type: 'ConditionalExpression', test: test, consequent: consequent, alternate: parseConditional() };
+     };
+
+     var ast = parseConditional();
+
+     if (pos !== tokens.length)
+       throw new Error('Unexpected token in plural form expression');
+
+     return ast;
+   };
 
    var getPluralFunc = function (plural_form) {
      // Plural form string regexp
@@ -199,36 +298,29 @@ var i18n = function (options) {
        throw new Error(strfmt('The plural form "%1" is not valid', plural_form));
 
      var jsep = getJsep();
+     var nplurals, ast;
 
-     // Preferred path: parse the expression once, then walk that AST on every call. No
-     // eval() equivalent is involved, so a CSP without 'unsafe-eval' is enough
-     if (jsep) {
-       var nplurals, ast;
-
-       try {
-         var parts = plural_form.match(pf_parts_re);
-         nplurals = parseInt(parts[1], 10);
-         ast = jsep(parts[2]);
-       } catch (e) {
-         throw new Error(strfmt('The plural form "%1" is not valid', plural_form));
-       }
-
-       // jsep answers with an empty Compound for an empty expression, and with a filled one
-       // for anything it read as several expressions in a row
-       if ('Compound' === ast.type)
-         throw new Error(strfmt('The plural form "%1" is not valid', plural_form));
-
-       return function (n) {
-         var plural = evalPluralNode(ast, n);
-
-         return { nplurals: nplurals, plural: (plural === true ? 1 : (plural ? plural : 0)) };
-       };
+     // Parse the expression once, then walk that AST on every call. Plural forms come from
+     // translation catalogs, so they are never compiled to JavaScript: the walker only knows
+     // n, numbers and the gettext operators, which cannot define or call functions
+     try {
+       var parts = splitPluralForm(plural_form);
+       nplurals = parts.nplurals;
+       ast = jsep ? jsep(parts.expression) : parsePluralExpression(parts.expression);
+     } catch (e) {
+       throw new Error(strfmt('The plural form "%1" is not valid', plural_form));
      }
 
-     // Fallback for when jsep is not available. Careful here, this is a hidden eval() equivalent. Risk should be
-     // reasonable though since we test the plural_form through regex before taken from
-     // https://github.com/Orange-OpenSource/gettext.js/blob/master/lib.gettext.js
-     return new Function("n", 'var plural, nplurals; '+ plural_form +' return { nplurals: nplurals, plural: (plural === true ? 1 : (plural ? plural : 0)) };');
+     // jsep answers with an empty Compound for an empty expression, and with a filled one
+     // for anything it read as several expressions in a row
+     if ('Compound' === ast.type)
+       throw new Error(strfmt('The plural form "%1" is not valid', plural_form));
+
+     return function (n) {
+       var plural = evalPluralNode(ast, n);
+
+       return { nplurals: nplurals, plural: (plural === true ? 1 : (plural ? plural : 0)) };
+     };
    };
 
    // Proper translation function that handle plurals and directives
