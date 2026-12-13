@@ -1,8 +1,8 @@
 #!/usr/bin/env node --no-deprecation
 
 /*
-  po2json wrapper for gettext.js
-  https://github.com/mikeedwards/po2json
+  po2json for gettext.js, inspired by https://github.com/mikeedwards/po2json
+  and built on https://github.com/smhg/gettext-parser
 
   Dump a .po file in a json like this one:
 
@@ -25,39 +25,67 @@
 
 var
   fs = require('fs'),
-  po2json = require('po2json'),
   argv = process.argv,
-  json = {},
+  // Message contexts and ids come from the .po file and may be "__proto__" etc.
+  json = Object.create(null),
   pretty = '-p' === argv[4];
 
 if (argv.length < 4)
   return console.error("Wrong parameters.\nFormat: po2json.js input.po output.json [OPTIONS]\n-p for pretty");
 
+var getHeader = function (headers, name) {
+  var keys = Object.keys(headers);
+
+  for (var i = 0; i < keys.length; i++)
+    if (name === keys[i].toLowerCase())
+      return headers[keys[i]];
+};
+
 fs.readFile(argv[2], function (err, buffer) {
-  var jsonData = po2json.parse(buffer);
-
-  for (var key in jsonData) {
-    // Special headers handling, we do not need everything
-    if ('' === key) {
-      json[''] = {
-        'language': jsonData['']['language'],
-        'plural-forms': jsonData['']['plural-forms']
-      };
-
-      continue;
-    }
-
-    console.log(key, jsonData[key]);
-
-    // Do not dump untranslated keys, they already are in the templates!
-    if ('' !== jsonData[key][1].length ? jsonData[key][1][0] : jsonData[key][1])
-      json[key] = 2 === jsonData[key].length ? jsonData[key][1] : jsonData[key].slice(1);
+  if (err) {
+    process.exitCode = 1;
+    return console.error(err.message);
   }
 
-  fs.writeFile(argv[3], JSON.stringify(json, null, pretty ? 4 : 0), function(err) {
-    if (err)
-      console.log(err);
-    else
-      console.log('JSON ' + (pretty ? 'pretty' : 'compactly') + ' saved to ' + argv[3]);
+  import('gettext-parser').then(function (gettextParser) {
+    var
+      parsed = gettextParser.po.parse(buffer, { defaultCharset: 'utf8' }),
+      headers = parsed.headers || {},
+      singleForm = 'nplurals=1; plural=0;' === getHeader(headers, 'plural-forms');
+
+    // Special headers handling, we do not need everything
+    if (parsed.headers)
+      json[''] = {
+        'language': getHeader(headers, 'language'),
+        'plural-forms': getHeader(headers, 'plural-forms')
+      };
+
+    Object.keys(parsed.translations).forEach(function (context) {
+      var translations = parsed.translations[context];
+
+      Object.keys(translations).forEach(function (msgid) {
+        var
+          t = translations[msgid],
+          key = context.length ? context + '\u0004' + msgid : msgid,
+          msgstr = t.msgstr || [],
+          fuzzy = t.comments && t.comments.flag && null !== t.comments.flag.match(/fuzzy/);
+
+        if ('' === key || fuzzy)
+          return;
+
+        console.log(key, [t.msgid_plural || null].concat(msgstr));
+
+        // Do not dump untranslated keys, they already are in the templates!
+        if (msgstr[0])
+          json[key] = 1 === msgstr.length && !(t.msgid_plural && singleForm) ? msgstr[0] : msgstr.slice();
+      });
+    });
+
+    fs.writeFile(argv[3], JSON.stringify(json, null, pretty ? 4 : 0), function(err) {
+      if (err)
+        console.log(err);
+      else
+        console.log('JSON ' + (pretty ? 'pretty' : 'compactly') + ' saved to ' + argv[3]);
+    });
   });
 });

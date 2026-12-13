@@ -3,7 +3,7 @@
   "version": "2.0.3",
   "license": "MIT",
   "scripts": {
-    "test": "karma start tests/karma.config.js && node tests/plural.test.js && node tests/po2json.test.js",
+    "test": "karma start tests/karma.config.js && node tests/plural.test.js && node tests/po2json.test.js && node tests/po2json-prototype.test.js",
     "test-dev": "karma start tests/karma.config.dev.js",
     "build": "./node_modules/.bin/gulp"
   },
@@ -11,7 +11,7 @@
     "po2json-gettextjs": "bin/po2json"
   },
   "dependencies": {
-    "po2json": "^1.0.0-beta-3"
+    "gettext-parser": "^10.0.1"
   },
   "peerDependencies": {
     "jsep": "^1.0.0"
