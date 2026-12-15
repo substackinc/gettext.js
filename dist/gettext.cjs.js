@@ -21,6 +21,10 @@ var i18n = function (options) {
    },
    isArray: function (obj) {
      return toString.call(obj) === '[object Array]';
+   },
+   // locale tags and msgids come from callers, so never resolve them through Object.prototype
+   has: function (obj, key) {
+     return !!obj && Object.prototype.hasOwnProperty.call(obj, key);
    }
  };
 
@@ -119,12 +123,6 @@ var i18n = function (options) {
      return resolveJsep(_jsep) || resolveJsep(global_scope && global_scope.jsep);
    };
 
-   // A plural form is a C expression, and gettext parses it with the grammar in
-   // gettext-runtime/intl/plural.y, which accepts these operators and no others:
-   // the ?: ternary, || && !, == !=, < > <= >=, + -, * / %, plus n, integers and parentheses.
-   // That grammar notes "there is no unary minus and no bitwise operators", so anything jsep
-   // may additionally recognise (=== ?? ** ~ and the bitwise and shift operators) is refused.
-   // && and || live in evalPluralNode instead, as they have to keep short circuiting
    var plural_binary_ops = {
      '==': function (l, r) { return l == r; },
      '!=': function (l, r) { return l != r; },
@@ -231,6 +229,26 @@ var i18n = function (options) {
      return new Function("n", 'var plural, nplurals; '+ plural_form +' return { nplurals: nplurals, plural: (plural === true ? 1 : (plural ? plural : 0)) };');
    };
 
+   // Plural function for messages found under `locale`: the formula stored for that locale or its
+   // closest parent, else the english default
+   var getLocalePluralFunc = function (locale) {
+     if (_.has(_plural_funcs, locale))
+       return _plural_funcs[locale];
+
+     var locales = expand_locale(locale),
+       func = defaults.plural_func;
+
+     for (var i = 0; i < locales.length; i++) {
+       if (_.has(_plural_forms, locales[i]) && 'string' === typeof _plural_forms[locales[i]]) {
+         func = getPluralFunc(_plural_forms[locales[i]]);
+         break;
+       }
+     }
+
+     _plural_funcs[locale] = func;
+     return func;
+   };
+
    // Proper translation function that handle plurals and directives
    // Contains juicy parts of https://github.com/Orange-OpenSource/gettext.js/blob/master/lib.gettext.js
    var t = function (messages, n, options /* ,extra */) {
@@ -246,14 +264,9 @@ var i18n = function (options) {
      if (options.plural_func) {
        plural = options.plural_func(n);
 
-     // if plural form never interpreted before, do it now and store it
-     } else if (!_plural_funcs[_locale]) {
-       _plural_funcs[_locale] = getPluralFunc(_plural_forms[_locale]);
-       plural = _plural_funcs[_locale](n);
-
-     // we have the plural function, compute the plural result
+     // otherwise use the plural rule of the locale the messages were found under
      } else {
-       plural = _plural_funcs[_locale](n);
+       plural = getLocalePluralFunc(options.locale)(n);
      }
 
      // If there is a problem with plurals, fallback to singular one
@@ -281,8 +294,11 @@ var i18n = function (options) {
 
      locale = normalizeLocale(locale);
 
-     if (plural_forms)
+     if (plural_forms) {
        _plural_forms[locale] = plural_forms;
+       // compiled functions may come from a parent locale's formula, so drop them all
+       _plural_funcs = {};
+     }
 
      if (!_dictionary[domain])
        _dictionary[domain] = {};
@@ -342,7 +358,7 @@ var i18n = function (options) {
 
      for (var i in locales) {
         locale = locales[i];
-        exist = _dictionary[domain] && _dictionary[domain][locale] && _dictionary[domain][locale][key];
+        exist = _.has(_dictionary, domain) && _.has(_dictionary[domain], locale) && _.has(_dictionary[domain][locale], key) && _dictionary[domain][locale][key];
 
         // because it's not possible to define both a singular and a plural form of the same msgid,
         // we need to check that the stored form is the same as the expected one.
@@ -362,6 +378,7 @@ var i18n = function (options) {
        options.plural_func = defaults.plural_func;
      } else {
        translation = _dictionary[domain][locale][key];
+       options.locale = locale;
      }
 
      // Singular form
