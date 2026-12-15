@@ -133,6 +133,29 @@
                 });
             });
 
+            describe('ngettext with a father language', function () {
+                it('should use the plural form of the locale the messages were found under', function () {
+                    var i18n = new window.i18n();
+                    i18n.setMessages('messages', 'fr', {
+                        "%1 apple": ["%1 pomme", "%1 pommes"]
+                    }, 'nplurals=2; plural=n>1;');
+
+                    i18n.setLocale('fr-FR');
+                    expect(i18n.ngettext('%1 apple', '%1 apples', 0, 0)).to.be('0 pomme');
+                    expect(i18n.ngettext('%1 apple', '%1 apples', 2, 2)).to.be('2 pommes');
+                });
+                it('should use the english plural rule when no plural form was given', function () {
+                    var i18n = new window.i18n();
+                    i18n.setMessages('messages', 'fr', {
+                        "%1 apple": ["%1 pomme", "%1 pommes"]
+                    });
+
+                    i18n.setLocale('fr-FR');
+                    expect(i18n.ngettext('%1 apple', '%1 apples', 0, 0)).to.be('0 pommes');
+                    expect(i18n.ngettext('%1 apple', '%1 apples', 1, 1)).to.be('1 pomme');
+                });
+            });
+
             describe('ngettext', function () {
                 it('should handle peacefully plural untranslated keys', function () {
                     // english default plural rule is n !== 1
